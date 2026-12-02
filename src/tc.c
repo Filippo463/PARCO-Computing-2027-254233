@@ -10,11 +10,74 @@ typedef struct {
     int *col; 
 } CSRGraph;
 
+
+typedef struct {
+    int u;
+    int v;
+} Edge;
+
 // function to free the heap space
 void free_csr_graph(CSRGraph *G) {
     free(G->row_ptr);
     free(G->col);
 }
+
+int compare_edges(const void *a, const void *b) {
+    const Edge *ea = (const Edge *)a;
+    const Edge *eb = (const Edge *)b;
+    if (ea->u < eb->u) return -1;
+    else if (ea->u > eb->u) return 1;
+    else if (ea->v < eb->v) return -1;
+    else if (ea->v > eb->v) return 1;
+    else return 0;
+}
+
+int load_graph() {
+    FILE *fp = fopen("data/ca-HepTh.txt", "r");
+    if (!fp) { perror("fopen"); exit(1); };
+    char line[256];
+    int u, v;
+    int max_id = 0;
+    size_t cap = 1024;
+    size_t count = 0;
+    Edge *edges = malloc(cap * sizeof(Edge));
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
+        else {
+            sscanf(line, "%d %d", &u, &v);
+            if (sscanf(line, "%d %d", &u, &v) != 2) continue; 
+            if (u == v) continue;
+            if (u > v) {
+                int tmp = u;
+                u = v;
+                v = tmp;
+            }
+            if (v > max_id) max_id = v;
+            if (count == cap) {
+                cap *= 2;
+                edges = realloc(edges, cap * sizeof(Edge));
+            }
+            edges[count].u = u;
+            edges[count].v = v;
+            count++;
+        }
+    }
+    fclose(fp);
+    qsort(edges, count, sizeof(Edge), compare_edges);
+    int unique = 1;
+    for (size_t i = 1; i < count; i++) {
+        if (edges[i].u != edges[unique-1].u || edges[i].v != edges[unique-1].v) {
+            edges[unique] = edges[i];
+            unique++;
+        }
+    }
+    count = unique;
+    edges = realloc(edges, count * sizeof(Edge));
+    printf("Read %zu unique edges, max_id = %d\n", count, max_id);
+    free(edges);
+    return 0;
+}
+
 
 // function to check if the two nodes have a common link
 long long intersect_merge(const int *a, int len_a, const int *b, int len_b) {
@@ -62,6 +125,9 @@ int main() {
     G.num_edges = 10;
     G.row_ptr = malloc((G.num_vertices + 1) * sizeof(int));
     G.col = malloc(G.num_edges * sizeof(int));
+
+    int result = load_graph();
+    printf("With result: %d \n", result);
 
     int r[] = {0, 2, 3, 6, 8, 8, 10};
     int c[] = {1, 4, 4, 1, 4, 5, 0, 4, 1, 4};
