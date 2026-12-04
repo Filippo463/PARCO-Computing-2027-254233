@@ -185,7 +185,7 @@ long long intersect_binary(const int *a, int len_a, const int *b, int len_b) {
 }
 
 // function to count the triangles using intersect_merge
-long long count_triangles_seq(const CSRGraph *G) {
+long long count_triangles_seq(const CSRGraph *G, int use_binary) {
     long long triangles_found = 0;
     for (int i = 0; i < G->num_vertices; i++) {
         int u_start = G->row_ptr[i];
@@ -196,13 +196,21 @@ long long count_triangles_seq(const CSRGraph *G) {
             int v_start = G->row_ptr[v];
             int v_end = G->row_ptr[v+1];
             int len_v = v_end - v_start;
-            triangles_found += intersect_binary(&G->col[u_start], len_u, &G->col[v_start], len_v);
+            if (use_binary)
+            triangles_found += intersect_binary(
+                &G->col[u_start], len_u,
+                &G->col[v_start], len_v
+            );
+            else triangles_found += intersect_merge(
+                &G->col[u_start], len_u,
+                &G->col[v_start], len_v
+            );
         }
     }
     return triangles_found;
 }
 
-long long count_triangles_omp(const CSRGraph *G, int num_threads) {
+long long count_triangles_omp(const CSRGraph *G, int num_threads, int use_binary) {
     long long triangles_found = 0;
 
     #pragma omp parallel for num_threads(num_threads) \
@@ -218,7 +226,12 @@ long long count_triangles_omp(const CSRGraph *G, int num_threads) {
             int v_end = G->row_ptr[v + 1];
             int len_v = v_end - v_start;
 
+            if (use_binary)
             triangles_found += intersect_binary(
+                &G->col[u_start], len_u,
+                &G->col[v_start], len_v
+            );
+            else triangles_found += intersect_merge(
                 &G->col[u_start], len_u,
                 &G->col[v_start], len_v
             );
@@ -276,22 +289,23 @@ CSRGraph load_graph(const char *filename) {
 }
 
 int main(int argc, char *argv[]) {
-    if(argc < 3) {
-        fprintf(stderr, "Usage: %s <graph_file> <num_threads>\n", argv[0]);
+    if(argc < 4) {
+        fprintf(stderr, "Usage: %s <graph_file> <num_threads> <use_binary (0/1)>\n", argv[0]);
         return 1;
     }
     const char *filename = argv[1];
     int num_threads = atoi(argv[2]);
+    int use_binary = atoi(argv[3]);
 
     CSRGraph G = load_graph(filename);
 
     double t0_seq = omp_get_wtime();
-    long long seq_ans = count_triangles_seq(&G);
+    long long seq_ans = count_triangles_seq(&G, use_binary);
     double t1_seq = omp_get_wtime();
     double t_seq = t1_seq - t0_seq;
 
     double t0_omp = omp_get_wtime();
-    long long omp_ans = count_triangles_omp(&G, num_threads);
+    long long omp_ans = count_triangles_omp(&G, num_threads, use_binary);
     double t1_omp = omp_get_wtime();
     double t_omp = t1_omp - t0_omp;
 
@@ -303,7 +317,9 @@ int main(int argc, char *argv[]) {
     double speedup = t_seq / t_omp;
     double efficiency = (speedup / num_threads) * 100.0;
 
-    printf("Triangles:\nSequential: %lld, Time: %.6f \nOmp: %lld, Time: %.6f\n", seq_ans, t_seq, omp_ans, t_omp);
+   const char *intersect = use_binary ? "Binary" : "Merge";
+
+    printf("Triangles:\nSequential: %lld, Time: %.6f, Intersect: %s \nOmp: %lld, Time: %.6f, Intersect: %s\n", seq_ans, t_seq, intersect, omp_ans, t_omp, intersect);
     free_csr_graph(&G);
 
     printf("Speedup: %.2f, Efficiency: %.2f \n", speedup, efficiency);
