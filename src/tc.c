@@ -32,50 +32,35 @@ int compare_edges(const void *a, const void *b) {
     else return 0;
 }
 
-int load_graph() {
-    FILE *fp = fopen("data/ca-HepTh.txt", "r");
-    if (!fp) { perror("fopen"); exit(1); };
-    char line[256];
-    int u, v;
-    int max_id = 0;
-    size_t cap = 1024;
-    size_t count = 0;
-    Edge *edges = malloc(cap * sizeof(Edge));
-    while (fgets(line, sizeof(line), fp) != NULL) {
-        if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
-        else {
-            sscanf(line, "%d %d", &u, &v);
-            if (sscanf(line, "%d %d", &u, &v) != 2) continue; 
-            if (u == v) continue;
-            if (u > v) {
-                int tmp = u;
-                u = v;
-                v = tmp;
-            }
-            if (v > max_id) max_id = v;
-            if (count == cap) {
-                cap *= 2;
-                edges = realloc(edges, cap * sizeof(Edge));
-            }
-            edges[count].u = u;
-            edges[count].v = v;
-            count++;
-        }
+
+CSRGraph build_csr (const Edge *edges, int count, int max_id) {
+    CSRGraph G;
+    G.num_edges = count * 2;
+    G.num_vertices = max_id + 1;
+    G.row_ptr = malloc((G.num_vertices + 1) * sizeof(int));
+    G.col = malloc(G.num_edges * sizeof(int));
+    int *deg = calloc(G.num_vertices, sizeof(int));
+    int counter = 0;
+    int *cursor = calloc(G.num_vertices, sizeof(int));
+    for (int i = 0; i < count; i++) {
+        deg[edges[i].u]++;
+        deg[edges[i].v]++;
     }
-    fclose(fp);
-    qsort(edges, count, sizeof(Edge), compare_edges);
-    int unique = 1;
-    for (size_t i = 1; i < count; i++) {
-        if (edges[i].u != edges[unique-1].u || edges[i].v != edges[unique-1].v) {
-            edges[unique] = edges[i];
-            unique++;
-        }
+    for (int j = 0; j < G.num_vertices; j++) {
+        G.row_ptr[j] = counter;
+        counter += deg[j];
     }
-    count = unique;
-    edges = realloc(edges, count * sizeof(Edge));
-    printf("Read %zu unique edges, max_id = %d\n", count, max_id);
-    free(edges);
-    return 0;
+    G.row_ptr[G.num_vertices] = counter;
+    for (int k = 0; k < count; k++) {
+        G.col[G.row_ptr[edges[k].u] + cursor[edges[k].u]] = edges[k].v;
+        cursor[edges[k].u]++;
+
+        G.col[G.row_ptr[edges[k].v] + cursor[edges[k].v]] = edges[k].u;
+        cursor[edges[k].v]++;
+    }
+    free(deg);
+    free(cursor);
+    return G;
 }
 
 
@@ -119,23 +104,60 @@ long long count_triangles_seq(const CSRGraph *G) {
     return triangles_found;
 }
 
-int main() {
+CSRGraph load_graph() {
+    FILE *fp = fopen("data/ca-HepTh.txt", "r");
+    if (!fp) { perror("fopen"); exit(1); };
+    char line[256];
+    int u, v;
+    int max_id = 0;
+    size_t cap = 1024;
+    size_t count = 0;
+    Edge *edges = malloc(cap * sizeof(Edge));
     CSRGraph G;
-    G.num_vertices = 6;
-    G.num_edges = 10;
-    G.row_ptr = malloc((G.num_vertices + 1) * sizeof(int));
-    G.col = malloc(G.num_edges * sizeof(int));
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
+        else {
+            sscanf(line, "%d %d", &u, &v);
+            if (sscanf(line, "%d %d", &u, &v) != 2) continue; 
+            if (u == v) continue;
+            if (u > v) {
+                int tmp = u;
+                u = v;
+                v = tmp;
+            }
+            if (v > max_id) max_id = v;
+            if (count == cap) {
+                cap *= 2;
+                edges = realloc(edges, cap * sizeof(Edge));
+            }
+            edges[count].u = u;
+            edges[count].v = v;
+            count++;
+        }
+    }
+    fclose(fp);
+    qsort(edges, count, sizeof(Edge), compare_edges);
+    int unique = 1;
+    for (size_t i = 1; i < count; i++) {
+        if (edges[i].u != edges[unique-1].u || edges[i].v != edges[unique-1].v) {
+            edges[unique] = edges[i];
+            unique++;
+        }
+    }
+    count = unique;
+    edges = realloc(edges, count * sizeof(Edge));
+    printf("Read %zu unique edges, max_id = %d\n", count, max_id);
+    G = build_csr(edges, count, max_id); 
+    free(edges);
+    return G;
+}
 
-    int result = load_graph();
-    printf("With result: %d \n", result);
+int main() {
 
-    int r[] = {0, 2, 3, 6, 8, 8, 10};
-    int c[] = {1, 4, 4, 1, 4, 5, 0, 4, 1, 4};
-    memcpy(G.row_ptr, r, 7 * sizeof(int));
-    memcpy(G.col, c, 10 * sizeof(int));
-
+    CSRGraph G = load_graph();
     long long ans = count_triangles_seq(&G);
     printf("Triangles: %lld\n", ans);
     free_csr_graph(&G);
+    
     return 0;
 }
