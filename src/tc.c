@@ -149,6 +149,41 @@ long long intersect_merge(const int *a, int len_a, const int *b, int len_b) {
 }
 
 
+long long intersect_binary(const int *a, int len_a, const int *b, int len_b) {
+    // a shorter
+    if (len_a > len_b) {
+        const int *tmp_ptr = a;
+        a = b;
+        b = tmp_ptr;
+
+        int tmp_len = len_a;
+        len_a = len_b;
+        len_b = tmp_len;
+    }
+
+    long long count = 0;
+
+    for (int i = 0; i < len_a; i++) {
+        int target = a[i];
+        int base = 0;
+        int top = len_b - 1;
+
+        while (base <= top) {
+            int mid = base + (top - base) / 2;
+            if (b[mid] == target) {
+                count++;
+                break; // found
+            } else if (b[mid] < target) {
+                base = mid + 1;
+            } else {
+                top = mid - 1;
+            }
+        }
+    }
+
+    return count;
+}
+
 // function to count the triangles using intersect_merge
 long long count_triangles_seq(const CSRGraph *G) {
     long long triangles_found = 0;
@@ -161,7 +196,7 @@ long long count_triangles_seq(const CSRGraph *G) {
             int v_start = G->row_ptr[v];
             int v_end = G->row_ptr[v+1];
             int len_v = v_end - v_start;
-            triangles_found += intersect_merge(&G->col[u_start], len_u, &G->col[v_start], len_v);
+            triangles_found += intersect_binary(&G->col[u_start], len_u, &G->col[v_start], len_v);
         }
     }
     return triangles_found;
@@ -171,7 +206,7 @@ long long count_triangles_omp(const CSRGraph *G, int num_threads) {
     long long triangles_found = 0;
 
     #pragma omp parallel for num_threads(num_threads) \
-        reduction(+:triangles_found) schedule(dynamic, 64)
+        reduction(+:triangles_found) schedule(runtime)
     for (int i = 0; i < G->num_vertices; i++) {
         int u_start = G->row_ptr[i];
         int u_end = G->row_ptr[i + 1];
@@ -183,7 +218,7 @@ long long count_triangles_omp(const CSRGraph *G, int num_threads) {
             int v_end = G->row_ptr[v + 1];
             int len_v = v_end - v_start;
 
-            triangles_found += intersect_merge(
+            triangles_found += intersect_binary(
                 &G->col[u_start], len_u,
                 &G->col[v_start], len_v
             );
