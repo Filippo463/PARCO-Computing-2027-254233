@@ -32,6 +32,12 @@ int compare_edges(const void *a, const void *b) {
     else return 0;
 }
 
+int compare_ints(const void *a, const void *b) {
+    int ia = *(const int *)a;
+    int ib = *(const int *)b;
+    return (ia > ib) - (ia < ib);
+}
+
 
 CSRGraph build_csr (const Edge *edges, int count, int max_id) {
     CSRGraph G;
@@ -42,15 +48,19 @@ CSRGraph build_csr (const Edge *edges, int count, int max_id) {
     int *deg = calloc(G.num_vertices, sizeof(int));
     int counter = 0;
     int *cursor = calloc(G.num_vertices, sizeof(int));
+    // calculate the degree
     for (int i = 0; i < count; i++) {
         deg[edges[i].u]++;
         deg[edges[i].v]++;
     }
+    // create the row_ptr array 
     for (int j = 0; j < G.num_vertices; j++) {
         G.row_ptr[j] = counter;
         counter += deg[j];
     }
+    // add the end of the last node
     G.row_ptr[G.num_vertices] = counter;
+    // assign to each index of col its node
     for (int k = 0; k < count; k++) {
         G.col[G.row_ptr[edges[k].u] + cursor[edges[k].u]] = edges[k].v;
         cursor[edges[k].u]++;
@@ -60,6 +70,58 @@ CSRGraph build_csr (const Edge *edges, int count, int max_id) {
     }
     free(deg);
     free(cursor);
+    return G;
+}
+
+CSRGraph build_csr_dag (const Edge *edges, int count, int max_id) {
+    CSRGraph G;
+    G.num_edges = count;
+    G.num_vertices = max_id + 1;
+    G.row_ptr = malloc((G.num_vertices + 1) * sizeof(int));
+    G.col = malloc(G.num_edges * sizeof(int));
+    int *deg = calloc(G.num_vertices, sizeof(int));
+    int *out_deg = calloc(G.num_vertices, sizeof(int));
+    int counter = 0;
+    int *cursor = calloc(G.num_vertices, sizeof(int));
+    // calculate the degree
+    for (int i = 0; i < count; i++) {
+        deg[edges[i].u]++;
+        deg[edges[i].v]++;
+    }
+
+    // calculate the out-degree
+    for (int i = 0; i < G.num_edges; i++) {
+        if (deg[edges[i].u] <= deg[edges[i].v]) out_deg[edges[i].u]++;
+        else out_deg[edges[i].v]++;
+    }
+
+    // create the row_ptr array 
+    for (int j = 0; j < G.num_vertices; j++) {
+        G.row_ptr[j] = counter;
+        counter += out_deg[j];
+    }
+    // add the end of the last node
+    G.row_ptr[G.num_vertices] = counter;
+    // assign to each index of col its node
+    for (int k = 0; k < G.num_edges; k++) {
+        if (deg[edges[k].u] <= deg[edges[k].v]) {
+            G.col[G.row_ptr[edges[k].u] + cursor[edges[k].u]] = edges[k].v;
+            cursor[edges[k].u]++;
+        } else {
+            G.col[G.row_ptr[edges[k].v] + cursor[edges[k].v]] = edges[k].u;
+            cursor[edges[k].v]++;
+        }  
+    }
+    free(deg);
+    free(out_deg);
+    free(cursor);
+    for (int i = 0; i < G.num_vertices; i++) {
+        int start = G.row_ptr[i];
+        int len = G.row_ptr[i + 1] - start;
+        if (len > 1) {
+            qsort(&G.col[start], len, sizeof(int), compare_ints);
+        }
+    }
     return G;
 }
 
@@ -147,7 +209,7 @@ CSRGraph load_graph() {
     count = unique;
     edges = realloc(edges, count * sizeof(Edge));
     printf("Read %zu unique edges, max_id = %d\n", count, max_id);
-    G = build_csr(edges, count, max_id); 
+    G = build_csr_dag(edges, count, max_id); 
     free(edges);
     return G;
 }
@@ -158,6 +220,6 @@ int main() {
     long long ans = count_triangles_seq(&G);
     printf("Triangles: %lld\n", ans);
     free_csr_graph(&G);
-    
+
     return 0;
 }
