@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <omp.h>
 
 // CSR Graph Representation
 typedef struct {
@@ -166,8 +167,34 @@ long long count_triangles_seq(const CSRGraph *G) {
     return triangles_found;
 }
 
-CSRGraph load_graph() {
-    FILE *fp = fopen("data/ca-HepTh.txt", "r");
+long long count_triangles_omp(const CSRGraph *G, int num_threads) {
+    long long triangles_found = 0;
+
+    #pragma omp parallel for num_threads(num_threads) \
+        reduction(+:triangles_found) schedule(dynamic, 64)
+    for (int i = 0; i < G->num_vertices; i++) {
+        int u_start = G->row_ptr[i];
+        int u_end = G->row_ptr[i + 1];
+        int len_u = u_end - u_start;
+
+        for (int j = 0; j < len_u; j++) {
+            int v = G->col[u_start + j];
+            int v_start = G->row_ptr[v];
+            int v_end = G->row_ptr[v + 1];
+            int len_v = v_end - v_start;
+
+            triangles_found += intersect_merge(
+                &G->col[u_start], len_u,
+                &G->col[v_start], len_v
+            );
+        }
+    }
+
+    return triangles_found;
+}
+
+CSRGraph load_graph(const char *filename) {
+    FILE *fp = fopen(filename, "r");
     if (!fp) { perror("fopen"); exit(1); };
     char line[256];
     int u, v;
@@ -179,7 +206,6 @@ CSRGraph load_graph() {
     while (fgets(line, sizeof(line), fp) != NULL) {
         if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
         else {
-            sscanf(line, "%d %d", &u, &v);
             if (sscanf(line, "%d %d", &u, &v) != 2) continue; 
             if (u == v) continue;
             if (u > v) {
@@ -214,12 +240,38 @@ CSRGraph load_graph() {
     return G;
 }
 
-int main() {
+int main(int argc, char *argv[]) {
+    if(argc < 3) {
+        fprintf(stderr, "Usage: %s <graph_file> <num_threads>\n", argv[0]);
+        return 1;
+    }
+    const char *filename = argv[1];
+    int num_threads = atoi(argv[2]);
 
-    CSRGraph G = load_graph();
-    long long ans = count_triangles_seq(&G);
-    printf("Triangles: %lld\n", ans);
+    CSRGraph G = load_graph(filename);
+
+    double t0_seq = omp_get_wtime();
+    long long seq_ans = count_triangles_seq(&G);
+    double t1_seq = omp_get_wtime();
+    double t_seq = t1_seq - t0_seq;
+
+    double t0_omp = omp_get_wtime();
+    long long omp_ans = count_triangles_omp(&G, num_threads);
+    double t1_omp = omp_get_wtime();
+    double t_omp = t1_omp - t0_omp;
+
+    if (seq_ans != omp_ans){
+        fprintf(stderr, "Race condition");
+        return 1;
+    }
+
+    double speedup = t_seq / t_omp;
+    double efficiency = (speedup / num_threads) * 100.0;
+
+    printf("Triangles:\nSequential: %lld, Time: %.6f \nOmp: %lld, Time: %.6f\n", seq_ans, t_seq, omp_ans, t_omp);
     free_csr_graph(&G);
+
+    printf("Speedup: %.2f, Efficiency: %.2f \n", speedup, efficiency);
 
     return 0;
 }
