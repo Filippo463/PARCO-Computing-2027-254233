@@ -11,7 +11,6 @@ typedef struct {
     int *col; 
 } CSRGraph;
 
-
 typedef struct {
     int u;
     int v;
@@ -39,6 +38,11 @@ int compare_ints(const void *a, const void *b) {
     return (ia > ib) - (ia < ib);
 }
 
+int compare_doubles(const void *a, const void *b) {
+    double da = *(const double *)a;
+    double db = *(const double *)b;
+    return (da > db) - (da < db);
+}
 
 CSRGraph build_csr (const Edge *edges, int count, int max_id) {
     CSRGraph G;
@@ -49,11 +53,13 @@ CSRGraph build_csr (const Edge *edges, int count, int max_id) {
     int *deg = calloc(G.num_vertices, sizeof(int));
     int counter = 0;
     int *cursor = calloc(G.num_vertices, sizeof(int));
+
     // calculate the degree
     for (int i = 0; i < count; i++) {
         deg[edges[i].u]++;
         deg[edges[i].v]++;
     }
+
     // create the row_ptr array 
     for (int j = 0; j < G.num_vertices; j++) {
         G.row_ptr[j] = counter;
@@ -61,6 +67,7 @@ CSRGraph build_csr (const Edge *edges, int count, int max_id) {
     }
     // add the end of the last node
     G.row_ptr[G.num_vertices] = counter;
+
     // assign to each index of col its node
     for (int k = 0; k < count; k++) {
         G.col[G.row_ptr[edges[k].u] + cursor[edges[k].u]] = edges[k].v;
@@ -84,6 +91,7 @@ CSRGraph build_csr_dag (const Edge *edges, int count, int max_id) {
     int *out_deg = calloc(G.num_vertices, sizeof(int));
     int counter = 0;
     int *cursor = calloc(G.num_vertices, sizeof(int));
+
     // calculate the degree
     for (int i = 0; i < count; i++) {
         deg[edges[i].u]++;
@@ -103,6 +111,7 @@ CSRGraph build_csr_dag (const Edge *edges, int count, int max_id) {
     }
     // add the end of the last node
     G.row_ptr[G.num_vertices] = counter;
+
     // assign to each index of col its node
     for (int k = 0; k < G.num_edges; k++) {
         if (deg[edges[k].u] <= deg[edges[k].v]) {
@@ -116,6 +125,7 @@ CSRGraph build_csr_dag (const Edge *edges, int count, int max_id) {
     free(deg);
     free(out_deg);
     free(cursor);
+
     for (int i = 0; i < G.num_vertices; i++) {
         int start = G.row_ptr[i];
         int len = G.row_ptr[i + 1] - start;
@@ -125,7 +135,6 @@ CSRGraph build_csr_dag (const Edge *edges, int count, int max_id) {
     }
     return G;
 }
-
 
 // function to check if the two nodes have a common link
 long long intersect_merge(const int *a, int len_a, const int *b, int len_b) {
@@ -147,7 +156,6 @@ long long intersect_merge(const int *a, int len_a, const int *b, int len_b) {
 
     return count;
 }
-
 
 long long intersect_binary(const int *a, int len_a, const int *b, int len_b) {
     // a shorter
@@ -184,7 +192,7 @@ long long intersect_binary(const int *a, int len_a, const int *b, int len_b) {
     return count;
 }
 
-// function to count the triangles using intersect_merge
+// sequential triangle counting
 long long count_triangles_seq(const CSRGraph *G, int use_binary) {
     long long triangles_found = 0;
     for (int i = 0; i < G->num_vertices; i++) {
@@ -197,19 +205,21 @@ long long count_triangles_seq(const CSRGraph *G, int use_binary) {
             int v_end = G->row_ptr[v+1];
             int len_v = v_end - v_start;
             if (use_binary)
-            triangles_found += intersect_binary(
-                &G->col[u_start], len_u,
-                &G->col[v_start], len_v
-            );
-            else triangles_found += intersect_merge(
-                &G->col[u_start], len_u,
-                &G->col[v_start], len_v
-            );
+                triangles_found += intersect_binary(
+                    &G->col[u_start], len_u,
+                    &G->col[v_start], len_v
+                );
+            else
+                triangles_found += intersect_merge(
+                    &G->col[u_start], len_u,
+                    &G->col[v_start], len_v
+                );
         }
     }
     return triangles_found;
 }
 
+// parallel triangle counting with openmp
 long long count_triangles_omp(const CSRGraph *G, int num_threads, int use_binary) {
     long long triangles_found = 0;
 
@@ -227,14 +237,15 @@ long long count_triangles_omp(const CSRGraph *G, int num_threads, int use_binary
             int len_v = v_end - v_start;
 
             if (use_binary)
-            triangles_found += intersect_binary(
-                &G->col[u_start], len_u,
-                &G->col[v_start], len_v
-            );
-            else triangles_found += intersect_merge(
-                &G->col[u_start], len_u,
-                &G->col[v_start], len_v
-            );
+                triangles_found += intersect_binary(
+                    &G->col[u_start], len_u,
+                    &G->col[v_start], len_v
+                );
+            else
+                triangles_found += intersect_merge(
+                    &G->col[u_start], len_u,
+                    &G->col[v_start], len_v
+                );
         }
     }
 
@@ -242,6 +253,7 @@ long long count_triangles_omp(const CSRGraph *G, int num_threads, int use_binary
 }
 
 CSRGraph load_graph(const char *filename) {
+    double t_io_start = omp_get_wtime();
     FILE *fp = fopen(filename, "r");
     if (!fp) { perror("fopen"); exit(1); };
     char line[256];
@@ -282,47 +294,102 @@ CSRGraph load_graph(const char *filename) {
     }
     count = unique;
     edges = realloc(edges, count * sizeof(Edge));
-    printf("Read %zu unique edges, max_id = %d\n", count, max_id);
-    G = build_csr_dag(edges, count, max_id); 
+    double t_io = omp_get_wtime() - t_io_start;
+
+    // degree stats
+    int *deg = calloc(max_id + 1, sizeof(int));
+    for (size_t i = 0; i < count; i++) {
+        deg[edges[i].u]++;
+        deg[edges[i].v]++;
+    }
+    int active_v = 0;
+    int max_deg = 0;
+    for (int i = 0; i <= max_id; i++) {
+        if (deg[i] > 0) {
+            active_v++;
+            if (deg[i] > max_deg) max_deg = deg[i];
+        }
+    }
+    double avg_deg = (2.0 * count) / active_v;
+    free(deg);
+
+    // compare build times for symmetric csr vs dag csr
+    double t0 = omp_get_wtime();
+    CSRGraph G_sym = build_csr(edges, count, max_id);
+    double t_build_sym = omp_get_wtime() - t0;
+    free_csr_graph(&G_sym);
+
+    t0 = omp_get_wtime();
+    G = build_csr_dag(edges, count, max_id);
+    double t_build_dag = omp_get_wtime() - t0;
+
+    printf("GRAPH_STATS: V=%d E=%zu max_id=%d max_deg=%d avg_deg=%.2f t_io=%.6f t_build_sym=%.6f t_build_dag=%.6f\n",
+           active_v, count, max_id, max_deg, avg_deg, t_io, t_build_sym, t_build_dag);
+
     free(edges);
     return G;
 }
 
 int main(int argc, char *argv[]) {
-    if(argc < 4) {
+    if (argc < 4) {
         fprintf(stderr, "Usage: %s <graph_file> <num_threads> <use_binary (0/1)>\n", argv[0]);
         return 1;
     }
     const char *filename = argv[1];
     int num_threads = atoi(argv[2]);
     int use_binary = atoi(argv[3]);
+    const char *intersect = use_binary ? "Binary" : "Merge";
 
     CSRGraph G = load_graph(filename);
 
-    double t0_seq = omp_get_wtime();
+    const int NUM_RUNS = 5;
+    double seq_times[5];
+    double omp_times[5];
+
+    // warm-up + 5 runs sequential
     long long seq_ans = count_triangles_seq(&G, use_binary);
-    double t1_seq = omp_get_wtime();
-    double t_seq = t1_seq - t0_seq;
-
-    double t0_omp = omp_get_wtime();
-    long long omp_ans = count_triangles_omp(&G, num_threads, use_binary);
-    double t1_omp = omp_get_wtime();
-    double t_omp = t1_omp - t0_omp;
-
-    if (seq_ans != omp_ans){
-        fprintf(stderr, "Race condition");
-        return 1;
+    for (int r = 0; r < NUM_RUNS; r++) {
+        double t0 = omp_get_wtime();
+        long long ans = count_triangles_seq(&G, use_binary);
+        seq_times[r] = omp_get_wtime() - t0;
+        if (ans != seq_ans) {
+            fprintf(stderr, "Error: inconsistent sequential count\n");
+            return 1;
+        }
     }
 
-    double speedup = t_seq / t_omp;
+    // warm-up + 5 runs openmp
+    long long omp_ans = count_triangles_omp(&G, num_threads, use_binary);
+    if (seq_ans != omp_ans) {
+        fprintf(stderr, "Race condition: seq=%lld vs omp=%lld\n", seq_ans, omp_ans);
+        return 1;
+    }
+    for (int r = 0; r < NUM_RUNS; r++) {
+        double t0 = omp_get_wtime();
+        long long ans = count_triangles_omp(&G, num_threads, use_binary);
+        omp_times[r] = omp_get_wtime() - t0;
+        if (ans != seq_ans) {
+            fprintf(stderr, "Race condition on run %d\n", r);
+            return 1;
+        }
+    }
+
+    printf("SEQ_TIMES: %.6f %.6f %.6f %.6f %.6f\n",
+           seq_times[0], seq_times[1], seq_times[2], seq_times[3], seq_times[4]);
+    printf("OMP_TIMES: %.6f %.6f %.6f %.6f %.6f\n",
+           omp_times[0], omp_times[1], omp_times[2], omp_times[3], omp_times[4]);
+
+    // sort times to get the median
+    qsort(seq_times, NUM_RUNS, sizeof(double), compare_doubles);
+    qsort(omp_times, NUM_RUNS, sizeof(double), compare_doubles);
+    double med_seq = seq_times[2];
+    double med_omp = omp_times[2];
+    double speedup = med_seq / med_omp;
     double efficiency = (speedup / num_threads) * 100.0;
 
-   const char *intersect = use_binary ? "Binary" : "Merge";
+    printf("RESULT: Triangles=%lld Intersect=%s Threads=%d Median_Seq=%.6f Median_Omp=%.6f Speedup=%.2f Efficiency=%.2f%%\n",
+           seq_ans, intersect, num_threads, med_seq, med_omp, speedup, efficiency);
 
-    printf("Triangles:\nSequential: %lld, Time: %.6f, Intersect: %s \nOmp: %lld, Time: %.6f, Intersect: %s\n", seq_ans, t_seq, intersect, omp_ans, t_omp, intersect);
     free_csr_graph(&G);
-
-    printf("Speedup: %.2f, Efficiency: %.2f \n", speedup, efficiency);
-
     return 0;
 }
