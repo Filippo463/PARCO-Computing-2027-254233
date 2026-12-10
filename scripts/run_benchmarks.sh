@@ -3,7 +3,8 @@
 # Compila il codice per sicurezza
 make || exit 1
 
-OUT_FILE="results.csv"
+mkdir -p results
+OUT_FILE="results/results.csv"
 
 # Intestazione del CSV
 echo "dataset,V,E,max_deg,avg_deg,t_io,t_build_sym,t_build_dag,triangles,intersect,threads,schedule,bind,seq_median,seq_p90,omp_median,omp_p90,speedup,efficiency" > "$OUT_FILE"
